@@ -3,6 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 from html import escape
 import json
 import os
+import re
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import subprocess
 import sys
@@ -51,6 +53,19 @@ class TestTable(unittest.TestCase):
 
     def poll(self, seat="B"):
         return rt.poll(self.root, self.rid, seat)
+
+    def test_opening_guides_participants_without_restricting_dissent(self):
+        opened = call_cli(self.root, "create", "--topic", "如何区分两种解释？",
+                          "--seat", "主持", "--converge-in", "10m", "--end-in", "20m")
+        rid = opened["id"]
+        opening = call_cli(self.root, "post", rid, "--seat", "主持", "--body", "先看观测差异。")
+        joined = call_cli(self.root, "join", rid, "--seat", "乙")
+        self.assertEqual(joined["rules"], opened["rules"])
+        for phrase in ("开场白", "发言前", "宗旨和精神", "不同意见", "偏题"):
+            self.assertIn(phrase, joined["rules"])
+        self.assertEqual(rt.poll(self.root, rid, "乙")["posts"], [opening])
+        reply = call_cli(self.root, "post", rid, "--seat", "乙", "--body", "我质疑这两个前提。")
+        self.assertEqual(rt.poll(self.root, rid, "主持")["posts"], [reply])
 
     def test_separate_posts_and_idempotency(self):
         one = self.post(key="first")
@@ -140,7 +155,9 @@ class TestTable(unittest.TestCase):
                 finish("A",{"1":"替换"})
         out = rt.export(self.root,self.rid,"A")
         page = Path(out["html"]).read_text(encoding="utf-8")
-        self.assertIn(escape(original), page)
+        for paragraph in original.split("\n\n"):
+            self.assertIn("<p>" + escape(paragraph) + "</p>", page)
+        self.assertNotIn("<script>alert(1)</script>", page)
         self.assertNotIn(original, page)
         self.assertIn(original, Path(out["document"]).read_text(encoding="utf-8"))
         self.assertIn("首条纪要",page)
@@ -187,6 +204,7 @@ class TestTable(unittest.TestCase):
         self.assertIn('class="count">7 条',page)
         self.assertEqual(page.count('<article '),7)
         self.assertEqual(page.count('<a href="https://doi.org/'),2)
+        self.assertEqual(len(set(render._COLORS)), 8)
         for hexcolor in render._COLORS:
             rgb = [int(hexcolor[i:i+2],16)/255 for i in (1,3,5)]
             lum = sum(w*(v/12.92 if v<=.04045 else ((v+.055)/1.055)**2.4)
@@ -206,6 +224,180 @@ class TestTable(unittest.TestCase):
             time.sleep(.2)
             cli("post",rid,"--seat","主持","--body","话题甲")
             self.assertEqual(pending.result(timeout=20)["posts"][0]["text"],"话题甲")
+
+    def test_display_only_speaker_cleanup_and_offline_controls(self):
+        self.post("B", "B：原文保留 $x$。")
+        self.post("A", "主持回复")
+        self.post("B", "保留其他发言者姓名")
+        summaries = {"1": "B：**先校准** $x$。", "2": "A 核对，然后 A 复查。", "3": "A 提出的补测可行。"}
+        with patch("time.time", return_value=self.start + 500):
+            room.finalize(self.root, self.rid, "A", summaries, "### 结论\n\n继续测量 $x$。")
+        minutes = self.root / self.rid / "minutes.json"
+        before = minutes.read_bytes()
+        report = rt.export(self.root, self.rid, "A")
+        page = Path(report["html"]).read_text(encoding="utf-8")
+        self.assertEqual(minutes.read_bytes(), before)
+        document = Path(report["document"]).read_text(encoding="utf-8")
+        for value in summaries.values():
+            self.assertIn(value, document)
+        self.assertIn("B：原文保留", page)
+        self.assertIn("<p><strong>先校准</strong> <math", page)
+        self.assertIn("<p>核对，然后 A 复查。</p>", page)
+        self.assertIn("<p>A 提出的补测可行。</p>", page)
+        self.assertIn('<section class="conclusion"><h2>最终结论</h2><div class="body md"', page)
+        self.assertIn("<h3>结论</h3>", page)
+        self.assertEqual(page.count('class="body md summary"'), 3)
+        self.assertEqual(page.count('class="body md original" dir="auto" hidden'), 3)
+        self.assertEqual(page.count("会后概述"), 3)
+        self.assertNotIn("会后撰写", page)
+        self.assertEqual(page.count("<math "), 3)
+
+    def test_dark_default_theme_and_draft_without_minutes(self):
+        self.post("A", "这是一个草稿。")
+        data = room.snapshot(self.root, self.rid)
+        page = render.render_html(dict(data, demo=True))
+        self.assertIn('<html lang="zh-CN" data-theme="dark">', page)
+        self.assertIn('class="badge">示例', page)
+        self.assertEqual(page.count('id="theme-toggle"'), 1)
+        self.assertIn('data-theme="light"', page)
+        self.assertIn('border-left:5px solid', page)
+        self.assertIn('localStorage.getItem', page)
+        self.assertIn('localStorage.setItem', page)
+        self.assertIn('default-src \'none\'', page)
+        self.assertNotIn("<script src", page)
+        self.assertIn('<noscript><style>.choices,.summary,.theme-toggle{display:none}', page)
+        self.assertIn('.original[hidden]{display:block}', page)
+        self.assertIn('@media print', page)
+        self.assertIn('disabled title="暂无概述"', page)
+        self.assertNotIn('class="body md summary"', page)
+        self.assertNotIn('class="body md original" dir="auto" hidden', page)
+        self.assertIn("Markdown", rt.RULES)
+        self.assertIn("LaTeX", rt.RULES)
+        self.assertIn("席位名", rt.RULES)
+
+    def test_malformed_formulas_cannot_interrupt_finish(self):
+        self.post("A", r"$$\frac{<script>}{a$$")
+        self.post("B", r"正常的一条 $x^2$。")
+        with patch("time.time", return_value=self.start + 500):
+            room.finalize(self.root, self.rid, "A", {"1": r"$\unsupported{a}$", "2": "正常"},
+                          r"\[\left(1\]")
+        report = rt.export(self.root, self.rid, "A")
+        page = Path(report["html"]).read_text(encoding="utf-8")
+        self.assertIn(r"<code>\frac{&lt;script&gt;}{a</code>", page)
+        self.assertIn(r"<code>\unsupported{a}</code>", page)
+        self.assertIn(r"<code>\left(1</code>", page)
+        self.assertIn("<msup>", page)
+        self.assertEqual(page.count("<script>"), 1)
+
+
+class TestMarkdown(unittest.TestCase):
+    def test_headings_lists_quotes_and_breaks(self):
+        html = render.render_markdown(
+            "# 要点\n1. 第一层\n   - 第二层\n     + 第三层\n       * 第四层\n2. 另一项\n"
+            "\n> 引用\n> • 子项\n\n---\n\n#### 小结\n第一行\n第二行\n\n下一段")
+        self.assertIn("<h3>要点</h3>", html)
+        self.assertIn("<h4>小结</h4>", html)
+        self.assertNotRegex(html, r"<h[12]>")
+        self.assertEqual(html.count("<ul>"), 4)
+        self.assertIn("<ol><li>第一层", html)
+        self.assertIn("<li>第四层</li></ul></li></ul></li></ul></li>", html)
+        self.assertIn("<blockquote><p>引用</p>", html)
+        self.assertIn("<hr>", html)
+        self.assertIn("<p>第一行<br>第二行</p>", html)
+        self.assertIn("<p>下一段</p>", html)
+
+    def test_table_alignment_and_protected_pipes(self):
+        html = render.render_markdown(
+            "|量|取值|说明|\n|:---|:---:|---:|\n" + r"| $|x|$ | `a|b` | A\|B |")
+        self.assertEqual(html.count("<td"), 3)
+        for align in ("left", "center", "right"):
+            self.assertIn(f'<th style="text-align:{align}">', html)
+        self.assertIn("<mo>|</mo>", html)
+        self.assertIn("<code>a|b</code>", html)
+        self.assertIn("A|B</td>", html)
+
+    def test_chinese_emphasis_and_identifiers(self):
+        html = render.render_markdown(
+            "更正为**「在匹配算子上……」**。——**第一层（纯 CPU）**严格。"
+            "**含 `x` 和 $y$**，*斜体*，~~撤回~~，*_P18_E1.json、raw_ltx_K 和 *.fits")
+        for text in ("「在匹配算子上……」", "第一层（纯 CPU）"):
+            self.assertIn(f"<strong>{text}</strong>", html)
+        self.assertIn("<strong>含 <code>x</code> 和 <math", html)
+        self.assertIn("<em>斜体</em>", html)
+        self.assertIn("<del>撤回</del>", html)
+        self.assertIn("*_P18_E1.json、raw_ltx_K 和 *.fits", html)
+        variables = "σ_D 与 z_{1−β}，另见 ε_W 和 ΔA_emp"
+        self.assertEqual(render.render_markdown(variables), f"<p>{variables}</p>")
+
+    def test_fences_and_inline_code_are_opaque(self):
+        raw = "**文字** <b> $x$ $$y$$ https://doi.org/10.1234/a"
+        src = f"```python\n{raw}\n```\n~~~\n{raw}\n~~~\n`{raw}` 和 ``a`b``"
+        html = render.render_markdown(src)
+        self.assertEqual(html.count(escape(raw)), 3)
+        self.assertEqual(html.count("<pre>"), 2)
+        self.assertIn("<code>a`b</code>", html)
+        for tag in ("<b>", "<strong>", "<math", "<a "):
+            self.assertNotIn(tag, html)
+        self.assertNotIn("<math", render.render_markdown("裸文本 C(L)，`C(P)`，ΔA。"))
+
+    def test_links_are_escaped_and_never_reparsed(self):
+        html = render.render_markdown(
+            "[**说明**](https://example.org/a_(b)?x=1&y=2) [文件](file:///tmp/a.txt) "
+            "[本页](#post-2) [页面](http://example.org) [https://doi.org/10.1234/x](#note) "
+            "DOI 10.1234/k.2, https://arxiv.org/abs/1234.56789. "
+            "https://ui.adsabs.harvard.edu/abs/2026A%26A...123A...1X/abstract。")
+        self.assertEqual(html.count("<a "), 8)
+        self.assertEqual(html.count('target="_blank" rel="noopener noreferrer"'), 6)
+        self.assertIn('href="https://example.org/a_(b)?x=1&amp;y=2"', html)
+        self.assertIn("<strong>说明</strong></a>", html)
+        self.assertIn('href="https://doi.org/10.1234/k.2"', html)
+        self.assertIn('href="https://arxiv.org/abs/1234.56789"', html)
+        self.assertIn('href="#note">https://doi.org/10.1234/x</a>', html)
+
+    def test_unsafe_links_and_html_only_render_text(self):
+        for url in ("javascript:alert(1)", "JaVaScRiPt:alert(1)", "data:text/html,<svg/onload=1>",
+                    "vbscript:x", "//example.org", "/absolute", "javascript&#58;x", "java\tscript:x",
+                    'https://example.org/"onload="bad', "https://[broken"):
+            with self.subTest(url=url):
+                src = f"[查看]({url})"
+                out = render.render_markdown(src)
+                self.assertNotIn("<a ", out)
+                self.assertIn(escape(src), out)
+        html = render.render_markdown('<img src=x onerror="1">\n\n<script>alert(1)</script>')
+        self.assertNotIn("<img", html)
+        self.assertIn("&lt;script&gt;alert(1)&lt;/script&gt;", html)
+
+    def test_standard_math_delimiters_and_mathml(self):
+        src = (r"观测 $\hat{x}_i^2$ 与 \(\frac{\sqrt[3]{\alpha}}{1+\Delta}\)。" + "\n\n"
+               r"$$\sum_{i=1}^n \mathbf{x}_i\in\mathbb{R}$$" + "\n"
+               "\\[\n" + r"\min_{x}\left(\mathrm{MSE}+\operatorname{log}(x)\right)\,\text{two words}" + "\n\\]")
+        html = render.render_markdown(src)
+        self.assertEqual(html.count('<div class="math-block">'), 2)
+        self.assertEqual(html.count('display="inline"'), 2)
+        self.assertEqual(html.count('display="block"'), 2)
+        self.assertNotIn('<p><div class="math-block">', html)
+        self.assertEqual(html.count('<math xmlns="http://www.w3.org/1998/Math/MathML"'), 4)
+        for xml in re.findall(r"<math .*?</math>", html, re.S):
+            ET.fromstring(xml)
+        for token in ("<msubsup>", "<mover", "<mroot>", "<mfrac>", "<munderover>",
+                      "<munder>", "α", "Δ", 'stretchy="true"', 'mathvariant="bold"', "ℝ",
+                      "<mtext>two words</mtext>", "<mspace"):
+            self.assertIn(token, html)
+
+    def test_currency_escaping_and_unbalanced_input(self):
+        html = render.render_markdown(r"预算 $100，另需 $20，字面 \$5，$x$。未闭合 $y")
+        self.assertEqual(html.count("<math "), 1)
+        self.assertIn("预算 $100，另需 $20，字面 $5", html)
+        self.assertIn("未闭合 $y", html)
+        self.assertNotIn("<math ", render.render_markdown(r"$ x$ 和 $x $，\$100"))
+        self.assertIn(r"\(未写完", render.render_markdown(r"\(未写完"))
+        self.assertIn("$99,<math ", render.render_markdown("$99,$x$"))
+        for formula in (r"\frac{x}", r"\left(x", r"\sqrt[3{x}", r"x_{1", r"x^", r"x^2^3",
+                        r"\href{javascript:alert(1)}{<script>}", "{" * 200 + "x" + "}" * 200):
+            with self.subTest(formula=formula):
+                html = render.render_markdown("$" + formula + "$")
+                self.assertIn("<code>" + escape(formula) + "</code>", html)
+                self.assertNotIn("<math ", html)
 
 
 if __name__ == "__main__":

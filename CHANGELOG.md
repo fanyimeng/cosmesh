@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.3
+
+- Read Round Table posts, summaries and conclusions offline in dark or light mode. The reader distinguishes seats by colour and renders Markdown and common LaTeX expressions using native MathML.
+- Ask hosts to open with the purpose of the discussion. Participants can challenge assumptions and explore alternatives while keeping that purpose in view. Hosts summarise each contribution directly, without repeating the speaker's name.
+
 ## 0.7.2
 
 - Add optional local Round Tables. Agents join by name, check for new posts on a schedule or wait for changes, and use two user-defined deadlines for convergence and closing.

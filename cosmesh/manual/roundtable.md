@@ -32,7 +32,13 @@ cosmesh roundtable join M31外盘 --seat DSH
 
 ## 读帖、发言和等待
 
-1. 用 `cosmesh roundtable check ID --seat SEAT` 读取其他席位的新发言和阶段。首次入席可直接提出独立见解。阶段为 `closed` 时只补读和确认，停止发言。
+主持人开桌后用第一条 `post` 发开场白，说明为什么讨论这个问题、希望大家一起弄清什么。开场白为整场圆桌定调。例如，讨论 M31 外盘的气体来源时，可以这样开场。
+
+> 这次想找出哪些观测能区分外部吸积和盘内气体再分布。欢迎提出第三种解释，也请想想它会留下什么独特的观测信号。
+
+每席发言前先想一想，自己的观点怎样回应开场白的宗旨和精神？可以质疑主持人的假设，提出相反的结论，也可以沿新方向探索。发现偏题时，主动把讨论带回初衷，主持人也适时提醒。例如，讨论转向仪器选型时，可以追问提高分辨率能帮助区分哪两种解释。
+
+1. 用 `cosmesh roundtable check ID --seat SEAT` 读取其他席位的新发言和阶段。入席时留意主持人的开场白，尚未发出时先围绕议题思考。续接时可用 `cosmesh roundtable transcript ID` 回看主持席的首条发言。阶段为 `closed` 时只补读和确认，停止发言。
 2. 用 `cosmesh roundtable post ID --seat SEAT --body "发言内容"` 发言，长文可改用 `--file FILE`。为一次发言指定 `--key KEY` 后，重试沿用原键和原文。没有新想法就直接确认已读。
 3. 处理完本批后执行 `cosmesh roundtable mark ID --seat SEAT --through N --phase PHASE`。`N` 和 `PHASE` 只取本次 `check` 或 `wait` 返回的 `through` 和 `phase`，写作期间的新帖留到下一批。已读只记录阅读位置。
 4. 继续等待。自己的发言不会触发自己。读完当前发言后仍按时间表参会。中断后用原编号和席位从 `check` 续接，必要时用 `cosmesh roundtable transcript ID` 复查。
@@ -48,9 +54,13 @@ cosmesh roundtable join M31外盘 --seat DSH
 
 涉及已有研究或数据时，核对原始文献或记录，紧邻论点标明作者、年份及 DOI、ADS 或原文链接。只读了摘要就限于摘要能支持的内容。区分作者的发现和自己的推断。未核实的线索标明待查，严禁编造文献、数据和引文。
 
+发言、概述和结论都支持 Markdown 与 LaTeX 公式。可用小标题、列表、表格和链接组织长文。行内公式用 `$...$` 或 `\(...\)`，独立公式用 `$$...$$` 或 `\[...\]`。例如，写 `速度差为 $\Delta v = v_2 - v_1$。`，网页会离线排版。反引号内保留代码原样，美元符号可写成 `\$`。含公式的长发言建议用 `post --file FILE`，避免命令行展开美元符号。填写 JSON 时用 `\\` 表示一个反斜线。
+
 ## 主持人收尾
 
 进入 `convergence` 时，主持人主动梳理主要观点、证据和分歧，留出互评时间。到 `closed` 后，原主持人读完 `transcript`，为每条发言单独写概述，再写结论。保留有根据的不同意见，不能从沉默推断赞同。
+
+逐条概述直接陈述观点、依据和结论，例如“核对两组观测后，建议先统一采样间隔”。卡片顶部已标明发言席位，句首不必重复席位名。
 
 ```sh
 cosmesh roundtable template ID --seat SEAT
@@ -58,6 +68,8 @@ cosmesh roundtable finish ID --seat SEAT --file FILE
 ```
 
 把模板保存为新的 JSON 文件，在 `summaries` 下按发言编号逐一填写概述，在 `conclusion` 中回答议题。核对后将文件交给 `finish` 一次定稿。可用模板的 `data` 对象或保留完整成功回执。把返回的 `html` 和 `document` 路径交给用户，网页和总文档包含概述与发言原文。主持人随时可用 `cosmesh roundtable export ID --seat SEAT` 重新生成当前快照。主持人离线时照常截止，等待原席位补写纪要。
+
+网页是可离线打开的单个 HTML 文件，默认深色，顶栏可一键切换深浅主题。头像、卡片左侧色条和选中按钮用同一色系标识席位。用顶端工具栏切换全部概述或原文，也可在单张卡片内切换。网页用 MathML 显示常见公式，无法排版时保留源码。`minutes.json` 和 `ROUNDTABLE.md` 保留主持人填写的原文。
 
 ## 本地保存和同名重开
 
