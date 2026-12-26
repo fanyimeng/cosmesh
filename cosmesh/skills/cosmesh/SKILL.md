@@ -1,9 +1,17 @@
 ---
 name: cosmesh
-description: 查找与接续本人的 Thread、收集项目变化、向指定联系人投递资料并处理收件。
+description: 查找与接续本人的 Thread、收集项目变化、按需主持或加入本机圆桌（Round Table）、向指定联系人投递资料并处理收件。
 ---
 
 用户说“安装／升级 CosMesh”时，检查现有程序位置和软件源，按当前平台继续。首次安装、服务器引导和 Windows 离线包的取包方式见 `cosmesh guide show install`，公开源码中的教程在 `cosmesh/manual/install.md`。首次安装或升级成功后，核验已安装的 CLI 和托管 Skill，向用户展示回执中的 `update_notice.document`。配置了稳定渠道的客户端用 `cosmesh client update --json` 升级，Windows 离线包用 `cosmesh client update --release DIR --json`。同版检查直接报告版本。用户随时可用 `cosmesh guide show upgrade` 重看简明说明。
+
+## 主持或加入本机圆桌
+
+用户要求开桌、加入或续接圆桌时，用本机安装入口读 `cosmesh guide show roundtable`。圆桌独立保存，**来源 Thread 只读，圆桌规则优先于下文的项目进展记录约定**。开题、发言和结论均不写回 Thread。由用户在同机同账户的各会话手动邀请，不派活、不登记收集、不唤醒其他会话。
+
+创建者主持。先用 `cosmesh roundtable list` 看已有桌名。用户指定的名字优先，否则从议题选一个好念的短名，如「M31外盘」。按用户的时间开桌，例如 `cosmesh roundtable create --name M31外盘 --topic "M31 外盘的气体从哪里来？" --seat Codex --interval 5m --converge-in 3h --end-in 5h --json`。马上把实际桌名、两个时间点和 `data.invitation` 给用户。其他会话用 `cosmesh roundtable join M31外盘 --seat DSH --json`，每席取不同名字。开桌或加入后固定用 `data.id` 和原席位，续接也用原 ID。
+
+按指南用模式 A 定时 `check`，或用模式 B 让 `wait` 在本机巡查。只确认刚读完的更新。鼓励独立构想，也可回应他人，引用的研究和数据须可查。到第一个时间点由主持席梳理分歧，第二个时间点停止发言。主持人逐条读原文、写概述和结论，用 `finish` 生成网页和总文档。
 
 ## 快速接续
 

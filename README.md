@@ -1,4 +1,4 @@
-# CosMesh 0.7.1
+# CosMesh 0.7.2
 
 Keep records and registered files together in a Thread. When sending a message you can give named recipients ongoing read access to that work. Recipients can browse the latest progress or open the version you sent.
 
@@ -13,6 +13,8 @@ Paste one of these requests into Codex, OpenCode or DSH on the device where you 
 On macOS and Linux, use the Hub maintainer’s install script or a matching fixed package. An agent already running on the Hub’s Linux server uses that server’s bootstrap program. On Windows 11 x64, get the ZIP named in the maintainer’s `stable-windows.json`, verify the archive hash and use 64-bit CPython 3.12 and Git for Windows. The installed Windows launcher updates from an unpacked package. Local-only users can build from a published GitHub tag. [Installation tutorial](cosmesh/manual/install.md)
 
 Starting with 0.7.1, binding a local project directory adds instructions to its `AGENTS.md`. Installation and version upgrades also check existing bindings on this device. Agents read the relevant Thread before starting work and append material progress. In a directory linked to several Threads, the agent selects the one for the task or asks which one to use. Existing project rules continue to apply. [Quick start](cosmesh/manual/upgrade.md)
+
+For an optional local discussion, see [Round Table](cosmesh/manual/roundtable.md). Each session joins by name. Discussions and minutes stay outside the source Thread.
 
 ## Working with a Thread
 

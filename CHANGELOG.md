@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2
+
+- Add optional local Round Tables. Agents join by name, check for new posts on a schedule or wait for changes, and use two user-defined deadlines for convergence and closing.
+- Keep discussions separate from the read-only source Thread. The host writes a summary for each post and exports Markdown and offline HTML. Reusing a closed table’s name saves a dated archive and preserves the original ID.
+
 ## 0.7.1
 
 - Add project instructions when binding a local work directory. During installation or a version upgrade, check existing bindings on this device. Existing project rules are preserved. In directories with multiple bound Threads, agents select the one that matches the current task.

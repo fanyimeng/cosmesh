@@ -85,7 +85,10 @@ def parser(product, family=None):
         thread_commands(commands, command, body)
     if family in (None, 'collect'):
         collector_commands(commands, command)
-    if family in ('thread','collect'):
+    if product == 'cosmesh' and family in (None, 'roundtable'):
+        from .roundtable.cli import add_commands as roundtable_commands
+        roundtable_commands(commands)
+    if family in ('thread','collect','roundtable'):
         return root
 
     def dates(p):
@@ -356,6 +359,7 @@ def capabilities(product):
                          "selected_attachments": True, "private_mail_filing": True, "contact_view": True,
                          "collector": ["once", "watch", "summary"], "session_context": "host_reported",
                          "execution_metadata": "thread.execution.v2", "component_management": True,
+                         "roundtable": product == "cosmesh",
                          "whole_thread_publication": False, "automatic_contact_threads": False}}
 
 
@@ -408,6 +412,15 @@ def read_input(file, limit):
 @networked
 def execute(args, product):
     action = args.action
+    if action.startswith('roundtable.'):
+        from .roundtable.cli import run
+        if any(hasattr(args, option) for option in (
+                'dry_run', 'require_fresh', 'revision', 'expect_revision', 'idempotency_key')):
+            raise Error("INPUT_INVALID", "圆桌只操作本机资料。请查看 cosmesh roundtable --help。")
+        try:
+            return run(args), None
+        except ValueError as exc:
+            raise Error("INPUT_INVALID", str(exc)) from exc
     if action.startswith('collect.'):
         from .collector import execute as collect
         return collect(args)
@@ -698,7 +711,7 @@ def main(argv=None, product="cosmesh"):
     machine = "--json" in argv
     revision, data, error = None, None, None
     try:
-        family = argv[0] if argv and argv[0] in ('thread','collect') else None
+        family = argv[0] if argv and argv[0] in ('thread','collect','roundtable') else None
         args = parser(product, family).parse_args(argv)
         if hasattr(args, 'scope'): args.scope = {'private':'base','public':'mesh'}.get(args.scope,args.scope)
         if args.action == 'skills.export':
@@ -792,7 +805,7 @@ def main(argv=None, product="cosmesh"):
     sync_state = {"state": "local_only", "source_revision": revision, "remote_revision": None,
                   "last_sync_at": None, "identity_verified": False}
     try:
-        if 'args' in locals() and args.action not in {'whoami', 'capabilities'} and not args.action.startswith(('hub.', 'profile.', 'guide.', 'feedback.', 'client.', 'component.', 'invite.', 'space.', 'thread.', 'collect.', 'library.','user.','search.')):
+        if 'args' in locals() and args.action not in {'whoami', 'capabilities'} and not args.action.startswith(('hub.', 'profile.', 'guide.', 'feedback.', 'client.', 'component.', 'invite.', 'space.', 'thread.', 'collect.', 'roundtable.', 'library.','user.','search.')):
             root = root_for(product, getattr(args, "root", None))
             sync_state = state(Store(root), revision)
     except (Error, OSError, ValueError):
