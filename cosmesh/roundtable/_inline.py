@@ -108,17 +108,30 @@ def _reference(text: str, start: int) -> Optional[_Span]:
     return _Span("reference", start + len(label), label, url)
 
 
+def _link(text: str, start: int, kind: str) -> Optional[_Span]:
+    label_end = _balanced(text, start, "]")
+    if label_end > start and text.startswith("(", label_end + 1):
+        end = _balanced(text, label_end + 1, ")")
+        if end > 0:
+            url = re.sub(r"\\([()])", r"\1", text[label_end + 2:end].strip())
+            return _Span(kind, end + 1, text[start + 1:label_end], url)
+    return None
+
+
+def image_at(text: str, start: int) -> Optional[_Span]:
+    if text.startswith("![", start):
+        return _link(text, start + 1, "image")
+    return None
+
+
 def _span(text: str, start: int) -> Optional[_Span]:
     char = text[start]
     if char in "`$\\":
         return _literal(text, start)
     if char == "[":
-        label_end = _balanced(text, start, "]")
-        if label_end > start and text.startswith("(", label_end + 1):
-            end = _balanced(text, label_end + 1, ")")
-            if end > 0:
-                url = re.sub(r"\\([()])", r"\1", text[label_end + 2:end].strip())
-                return _Span("link", end + 1, text[start + 1:label_end], url)
+        return _link(text, start, "link")
+    if char == "!":
+        return image_at(text, start)
     elif char in "hHdD":
         return _reference(text, start)
     return None
@@ -126,7 +139,7 @@ def _span(text: str, start: int) -> Optional[_Span]:
 
 def protected_end(text: str, start: int) -> int:
     """Share exact source offsets with table and display-math block parsers."""
-    if not 0 <= start < len(text) or text[start] not in "`$\\[hHdD":
+    if not 0 <= start < len(text) or text[start] not in "`$\\[!hHdD":
         return start
     if text[start] == "\\" and not text.startswith(r"\(", start):
         return start
@@ -144,7 +157,9 @@ def _render_span(span: _Span, raw: str, links: bool) -> str:
         return "<code>" + escape(span.value) + "</code>"
     if span.kind == "math":
         return latex_to_mathml(span.value, display=False)
-    if not links or not _allowed(span.url):
+    # Only the block renderer can emit a figure. Never turn a rejected image
+    # into an ordinary link, including when it appears in another link label.
+    if span.kind == "image" or not links or not _allowed(span.url):
         return escape(raw)
     # Labels allow inline formatting, never a second anchor. Destinations are opaque.
     body = _inline(span.value, links=False) if span.kind == "link" else escape(span.value)

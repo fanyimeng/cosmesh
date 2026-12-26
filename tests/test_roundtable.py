@@ -1,5 +1,6 @@
 """Isolated Round Table storage, polling, CLI and offline reports."""
 from concurrent.futures import ThreadPoolExecutor
+from base64 import b64decode, b64encode
 from html import escape
 import json
 import os
@@ -14,6 +15,9 @@ import unittest
 from unittest.mock import patch
 
 from cosmesh.roundtable import cli as rt, room, render
+
+
+PNG = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
 
 
 def call_cli(root, *args, success=True, machine=True, stdin=None):
@@ -61,7 +65,8 @@ class TestTable(unittest.TestCase):
         opening = call_cli(self.root, "post", rid, "--seat", "主持", "--body", "先看观测差异。")
         joined = call_cli(self.root, "join", rid, "--seat", "乙")
         self.assertEqual(joined["rules"], opened["rules"])
-        for phrase in ("开场白", "发言前", "宗旨和精神", "不同意见", "偏题"):
+        for phrase in ("开场白", "发言前", "宗旨和精神", "不同意见", "偏题", "artifacts/",
+                       "finish --early", "收敛阶段", "明确确认", "沉默"):
             self.assertIn(phrase, joined["rules"])
         self.assertEqual(rt.poll(self.root, rid, "乙")["posts"], [opening])
         reply = call_cli(self.root, "post", rid, "--seat", "乙", "--body", "我质疑这两个前提。")
@@ -195,6 +200,69 @@ class TestTable(unittest.TestCase):
                 self.assertIn(item, document)
         self.assertFalse((self.root / "unused-data").exists())
 
+    def test_cli_early_finish_and_closed_poll(self):
+        # Real subprocesses check the phase using the persisted timestamps.
+        finish = ("finish", self.rid, "--seat", "A", "--file", "-")
+        raw = json.dumps(dict(summaries={}, conclusion="done"))
+        error = call_cli(self.root, *finish, "--early", stdin=raw, success=False)
+        self.assertIn("自由讨论", error["message"])
+        self.assertFalse((self.root / self.rid / "minutes.json").exists())
+        with patch("time.time", return_value=self.start - 500):
+            rid = room.create(self.root, topic="收尾", thread="", host="A", interval=30,
+                              converge_at=self.start-100, end_at=self.start+500, rules=rt.RULES)["id"]
+        room.join(self.root, rid, "B")
+        room.post(self.root, rid, "A", "各席还有补充吗？")
+        room.post(self.root, rid, "B", "没有补充，保留前面的不同意见。")
+        header = (self.root / rid / "table.json").read_bytes()
+        raw = json.dumps(dict(summaries={"1": "询问全员", "2": "没有补充"}, conclusion="保留分歧"))
+        for seat, flags in (("A", []), ("B", ["--early"]), ("A", ["--ear"])):
+            call_cli(self.root, "finish", rid, "--seat", seat, "--file", "-", *flags,
+                     stdin=raw, success=False)
+            self.assertFalse((self.root / rid / "minutes.json").exists())
+        args = ("finish", rid, "--seat", "A", "--file", "-", "--early")
+        report = call_cli(self.root, *args, stdin=raw)
+        self.assertTrue(report["finalized"])
+        self.assertIn("已定稿", Path(report["html"]).read_text(encoding="utf-8"))
+        self.assertEqual((self.root / rid / "table.json").read_bytes(), header)
+        self.assertEqual(call_cli(self.root, "status", rid)["phase"], "closed")
+        check = call_cli(self.root, "wait", rid, "--seat", "B", "--timeout", "5s")
+        self.assertEqual((check["event"], check["next_check_in"]), ("closed", 0))
+        call_cli(self.root, "post", rid, "--seat", "A", "--body", "再补充", success=False)
+        self.assertEqual(call_cli(self.root, *args, stdin=raw), report)
+
+    def test_figures_in_posts_summaries_and_conclusion_preserve_sources(self):
+        folder = self.root / self.rid
+        image = folder / "artifacts" / "A" / "曲线 (1).PNG"
+        image.parent.mkdir(parents=True)
+        image.write_bytes(PNG)
+        caption = '亮度 "1" <img onerror=x> & 温度'
+        post = f"测量前\n![{caption}](artifacts/A/{image.name})\n测量后"
+        summary = f"A：![概述]({image})"
+        conclusion = f"![结论]({image.as_uri()})"
+        self.post(text=post)
+        with patch("time.time", return_value=self.data["converge_at"]):
+            room.finalize(self.root, self.rid, "A", {"1": summary}, conclusion, allow_early=True)
+        minutes = (folder / "minutes.json").read_bytes()
+        output = rt.export(self.root, self.rid, "A")
+        page = Path(output["html"]).read_text(encoding="utf-8")
+        self.assertIn("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+                      "img-src data:; base-uri 'none'; form-action 'none'", page)
+        self.assertEqual(page.count('<figure class="md-fig"><img src="data:image/png;base64,' +
+                                    b64encode(PNG).decode() + '"'), 3)
+        self.assertIn(f'alt="{escape(caption)}" loading="lazy"><figcaption>{escape(caption)}</figcaption>', page)
+        self.assertNotIn("<img onerror", page)
+        self.assertNotIn("<p><figure", page)
+        self.assertNotIn(str(folder), page)
+        self.assertNotIn("A：", page)
+        self.assertEqual(minutes, (folder / "minutes.json").read_bytes())
+        document = Path(output["document"]).read_text(encoding="utf-8")
+        for raw in (post, summary, conclusion):
+            self.assertIn(raw, document)
+        image.unlink()
+        self.assertIn("data:image/png", Path(output["html"]).read_text(encoding="utf-8"))
+        rt.export(self.root, self.rid, "A")
+        self.assertNotIn("<img ", Path(output["html"]).read_text(encoding="utf-8"))
+
     def test_demo_and_color_contrast(self):
         for i in range(7):
             text = ("https://doi.org/10.1086/662219" if i == 0 else
@@ -288,6 +356,73 @@ class TestTable(unittest.TestCase):
         self.assertIn(r"<code>\left(1</code>", page)
         self.assertIn("<msup>", page)
         self.assertEqual(page.count("<script>"), 1)
+
+
+class TestFigures(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name).resolve()
+        self.art = self.root / "RT-12345678" / "artifacts"
+        self.art.mkdir(parents=True)
+        self.png = self.art / "a.png"
+        self.png.write_bytes(PNG)
+
+    def render(self, text):
+        return render.render_markdown(text, artifacts_dir=self.art)
+
+    def rejected(self, target):
+        raw = f'![<拒绝>**原文**]({target})'
+        self.assertEqual(self.render(raw), f'<p>{escape(raw)}</p>')
+
+    def test_formats_boundaries_and_protected_text(self):
+        for name, kind, data in (("a.png", "png", PNG), ("b.jpg", "jpeg", b"\xff\xd8\xff\xe0"),
+                                 ("b.JPEG", "jpeg", b"\xff\xd8\xff\xdb"),
+                                 ("c.webp", "webp", b"RIFF\x04\x00\x00\x00WEBP")):
+            (self.art / name).write_bytes(data)
+            self.assertIn(f'data:image/{kind};base64,{b64encode(data).decode()}',
+                          self.render(f"![图](artifacts/{name})"))
+        token = "![**图**](artifacts/a.png)"
+        for source in (f"`{token}`", f"~~~\n{token}\n~~~", f"[{token}](#safe)", "$" + token + "$"):
+            self.assertNotIn("<img ", self.render(source))
+        self.assertNotIn("<img ", render.render_markdown(token))
+        self.assertEqual(self.render(f"> - {token}\n\n|图|\n|---|\n|{token}|").count("<figure "), 2)
+        self.png.write_bytes(PNG.ljust(2 * 1024 * 1024, b"\0"))
+        self.assertIn("<figure ", self.render(token))
+        with self.png.open("ab") as stream:
+            stream.write(b"x")
+        self.rejected("artifacts/a.png")
+
+    def test_foreign_paths_urls_fake_images_and_nonfiles_are_literal(self):
+        other = self.root / "RT-00000000" / "artifacts" / "b.png"
+        other.parent.mkdir(parents=True)
+        other.write_bytes(PNG)
+        (self.art / "svg.png").write_bytes(b'<svg onload="bad()"></svg>')
+        (self.art / "blob.svg").write_bytes(PNG)
+        (self.art / "wrong.jpg").write_bytes(PNG)
+        (self.art / "dir.png").mkdir()
+        for target in (str(other), other.as_uri(), "artifacts/../../RT-00000000/artifacts/b.png",
+                       "artifacts/../artifacts/a.png", "artifacts/%2e%2e/artifacts/a.png",
+                       "artifacts/%00.png", "artifacts/svg.png", "artifacts/blob.svg",
+                       "artifacts/wrong.jpg", "artifacts/dir.png", "artifacts/no.png", "a.png",
+                       "https://doi.org/10.1234/f.png", "http://example.org/x.png", "file://example.org/a.png",
+                       "data:image/png;base64,AAAA", "//example.org/a.png", "javascript:alert(1)"):
+            with self.subTest(target=target):
+                self.rejected(target)
+
+    @unittest.skipIf(os.name == "nt", "Requires POSIX links and FIFO")
+    def test_rejects_links_at_every_level_and_fifo(self):
+        (self.art / "link.png").symlink_to(self.png)
+        (self.art / "sub").symlink_to(self.art, target_is_directory=True)
+        os.mkfifo(self.art / "pipe.png")
+        for name in ("link.png", "sub/a.png", "pipe.png"):
+            self.rejected("artifacts/" + name)
+        os.link(self.png, self.art / "hard.png")
+        self.rejected("artifacts/hard.png")
+        (self.art / "hard.png").unlink()
+        moved = self.art.rename(self.art.with_name("original"))
+        self.art.symlink_to(moved, target_is_directory=True)
+        self.rejected("artifacts/a.png")
 
 
 class TestMarkdown(unittest.TestCase):

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.4
+
+- Embed small PNG, JPEG and WebP files from the current Round Table’s `artifacts/` directory in offline HTML. The reader displays unsupported image references as text.
+- Allow the original host to use `finish --early` during convergence after everyone explicitly confirms they have nothing to add. The full discussion interval is preserved. A finalised table closes immediately and releases its short name.
+
 ## 0.7.3
 
 - Read Round Table posts, summaries and conclusions offline in dark or light mode. The reader distinguishes seats by colour and renders Markdown and common LaTeX expressions using native MathML.

@@ -4,6 +4,7 @@ import re
 import time
 from datetime import datetime
 from html import escape
+from pathlib import Path
 
 from ._markdown import render_markdown
 
@@ -179,6 +180,11 @@ button:disabled{cursor:default;text-decoration:line-through;opacity:.45}
 .md table{width:100%;border-collapse:collapse;margin:.8em 0;font-size:.92em}
 .md th,.md td{padding:6px 10px;border:1px solid var(--line);text-align:left}
 .md hr{border:0;border-top:1px solid var(--line);margin:1.1em 0}
+.md-fig{max-width:100%;margin:1em auto;text-align:center;break-inside:avoid}
+.md-fig img{display:block;margin:auto;max-width:100%;height:auto;border:1px solid var(--line);
+ border-radius:10px}
+.md-fig figcaption{margin-top:.45em;color:var(--muted);font-size:.87em;line-height:1.5}
+.md-fig figcaption:empty{display:none}
 .bubble .md h3{color:color-mix(in srgb,var(--accent) var(--name-mix),var(--name-base));
  padding-bottom:4px;border-bottom:1px solid var(--line-soft)}
 /* Conclusion card */
@@ -308,7 +314,7 @@ def _summary_text(summary, seat):
     return re.sub(prefix, "", text, count=1) or text
 
 
-def _post(post, host, summary, index):
+def _post(post, host, summary, index, artifacts_dir):
     seq = int(post["seq"])
     seat = post["seat"]
     role = '<span class="role">主持人</span>' if seat == host else ""
@@ -317,7 +323,7 @@ def _post(post, host, summary, index):
     hidden = " hidden" if has_summary else ""
     brief = source = ""
     if has_summary:
-        brief = f'<div class="body md summary" dir="auto">{render_markdown(summary)}</div>'
+        brief = f'<div class="body md summary" dir="auto">{render_markdown(summary, artifacts_dir)}</div>'
         source = '<span class="summary">会后概述</span>'
     original = "发言原文" if has_summary else "发言原文 · 暂无概述"
     return f"""
@@ -328,7 +334,7 @@ def _post(post, host, summary, index):
       <div class="identity"><strong><bdi>{escape(seat)}</bdi></strong>{role}</div>
       {_choices(has_summary, seq)}
     </div>
-    {brief}<div class="body md original" dir="auto"{hidden}>{render_markdown(post["text"])}</div>
+    {brief}<div class="body md original" dir="auto"{hidden}>{render_markdown(post["text"], artifacts_dir)}</div>
     <div class="foot">
       {source}<span class="original"{hidden}>{original}</span>
       <span class="stamp">#{seq:02d} · {_time(post["at"])}</span>
@@ -337,8 +343,12 @@ def _post(post, host, summary, index):
 </article>"""
 
 
-def render_html(data: dict) -> str:
-    """Render escaped text only. All switches operate on this frozen snapshot."""
+def render_html(data: dict, artifacts_dir=None) -> str:
+    """Only the caller can supply a trusted image root, never a snapshot field."""
+    if artifacts_dir is not None:
+        artifacts_dir = Path(artifacts_dir)
+        if artifacts_dir.name != "artifacts" or artifacts_dir.parent.name != data["id"]:
+            artifacts_dir = None
     now = time.time()
     state = "已定稿" if data["conclusion"] else "待主持人整理" if now >= data["end_at"] else (
         "收敛中" if now >= data["converge_at"] else "讨论中")
@@ -358,7 +368,7 @@ def render_html(data: dict) -> str:
             posts.append('<div class="phase">开始收敛 · ' + _time(data["converge_at"]) + '</div>')
         summary = data["summaries"].get(str(post["seq"]), "")
         any_summary |= bool(summary.strip())
-        posts.append(_post(post, host, summary, colors[post["seat"]]))
+        posts.append(_post(post, host, summary, colors[post["seat"]], artifacts_dir))
     details = ""
     if data["rules"] or data["thread"]:
         thread = f'<p>Thread　{escape(data["thread"])}</p>' if data["thread"] else ""
@@ -367,7 +377,7 @@ def render_html(data: dict) -> str:
     conclusion = ""
     if data["conclusion"].strip():
         conclusion = ('<section class="conclusion"><h2>最终结论</h2>'
-                      f'<div class="body md" dir="auto">{render_markdown(data["conclusion"])}</div></section>')
+                      f'<div class="body md" dir="auto">{render_markdown(data["conclusion"], artifacts_dir)}</div></section>')
     transcript = "".join(posts) or '<p class="empty">暂无发言</p>'
     choices = _choices(any_summary) if posts else ""
     interval = data["interval"]
@@ -377,7 +387,7 @@ def render_html(data: dict) -> str:
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>{topic} · Round Table</title>
 <style>{_STYLE}</style>
 <noscript><style>.choices,.summary,.theme-toggle{{display:none}}.original[hidden]{{display:block}}</style></noscript>

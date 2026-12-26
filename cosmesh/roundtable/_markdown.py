@@ -1,12 +1,13 @@
 """Small offline Markdown block renderer for Round Table messages.
 
 Only emit elements we construct. Inline parsing always gets source text, never
-the output of another renderer. No HTML passthrough or resource loading.
+the output of another renderer. Figures require an explicit local artifact root.
 """
 import re
 from html import escape
 
-from ._inline import inline, protected_end
+from ._artifacts import image_uri
+from ._inline import image_at, inline, protected_end
 from ._mathml import latex_to_mathml
 
 
@@ -43,8 +44,8 @@ def _end_delimiter(text, token, start):
     return -1
 
 
-def _paragraph(text, tight=False):
-    """Split display math out of paragraphs, including when surrounded by prose."""
+def _paragraph(text, artifacts_dir, tight=False):
+    """Split figures and display math out of paragraphs, even amid prose."""
     parts = []
 
     def prose(value):
@@ -53,14 +54,23 @@ def _paragraph(text, tight=False):
             fragment = inline(value)
             parts.append(fragment if tight else f"<p>{fragment}</p>")
 
-    if not any(opener in text for opener in _DISPLAY):
+    if "![" not in text and not any(opener in text for opener in _DISPLAY):
         prose(text)
         return "".join(parts)
 
     start = pos = 0
     while pos < len(text):
         opener = text[pos:pos + 2]
-        if opener in _DISPLAY:
+        if opener == "![" and (image := image_at(text, pos)):
+            uri = image_uri(artifacts_dir, image.url)
+            if uri:
+                prose(text[start:pos])
+                caption = escape(image.value)
+                parts.append(f'<figure class="md-fig"><img src="{uri}" alt="{caption}" '
+                             f'loading="lazy"><figcaption>{caption}</figcaption></figure>')
+                start = image.end
+            pos = image.end
+        elif opener in _DISPLAY:
             end = _end_delimiter(text, _DISPLAY[opener], pos + 2)
             if end < 0:
                 prose(text[start:pos])
@@ -112,7 +122,7 @@ def _table_header(lines, pos):
     return headings, separators
 
 
-def _table(lines, pos, header):
+def _table(lines, pos, header, artifacts_dir):
     headings, separators = header
     attrs = []
     for s in separators:
@@ -122,7 +132,7 @@ def _table(lines, pos, header):
 
     def row(cells, tag):
         return "<tr>" + "".join(
-            f"<{tag}{attr}>{inline(cells[i]) if i < len(cells) else ''}</{tag}>"
+            f"<{tag}{attr}>{_paragraph(cells[i], artifacts_dir, tight=True) if i < len(cells) else ''}</{tag}>"
             for i, attr in enumerate(attrs)
         ) + "</tr>"
 
@@ -143,7 +153,7 @@ def _starts_block(line):
             _QUOTE.match(line) or _ITEM.match(line) or line.lstrip()[:2] in _DISPLAY)
 
 
-def _list_block(lines, pos, first, depth):
+def _list_block(lines, pos, first, depth, artifacts_dir):
     indent, number, _ = first.groups()
     tag = "ol" if number else "ul"
     attr = f' start="{int(number)}"' if number and int(number) != 1 else ""
@@ -167,12 +177,12 @@ def _list_block(lines, pos, first, depth):
             pos += 1
         while content and not content[-1]:
             content.pop()
-        html.append("<li>" + _blocks(content, depth + 1, tight="" not in content) + "</li>")
+        html.append("<li>" + _blocks(content, depth + 1, artifacts_dir, tight="" not in content) + "</li>")
     html.append(f"</{tag}>")
     return "".join(html), pos
 
 
-def _blocks(lines, depth, tight=False):
+def _blocks(lines, depth, artifacts_dir, tight=False):
     if depth > _MAX_DEPTH:
         return "<pre><code>" + escape("\n".join(lines)) + "</code></pre>"
 
@@ -198,11 +208,11 @@ def _blocks(lines, depth, tight=False):
             while pos < len(lines) and (match := _QUOTE.match(lines[pos])):
                 quoted.append(match[1])
                 pos += 1
-            block = "<blockquote>" + _blocks(quoted, depth + 1) + "</blockquote>"
+            block = "<blockquote>" + _blocks(quoted, depth + 1, artifacts_dir) + "</blockquote>"
         elif item := _ITEM.match(line):
-            block, pos = _list_block(lines, pos, item, depth)
+            block, pos = _list_block(lines, pos, item, depth, artifacts_dir)
         elif header := _table_header(lines, pos):
-            block, pos = _table(lines, pos, header)
+            block, pos = _table(lines, pos, header, artifacts_dir)
         else:
             start = pos
             pos += 1
@@ -219,11 +229,11 @@ def _blocks(lines, depth, tight=False):
                     if _table_header(lines, pos):
                         break
                     pos += 1
-            block = _paragraph("\n".join(lines[start:pos]), tight)
+            block = _paragraph("\n".join(lines[start:pos]), artifacts_dir, tight)
         chunks.append(block)
     return "\n".join(chunks)
 
 
-def render_markdown(text: str) -> str:
+def render_markdown(text: str, artifacts_dir=None) -> str:
     """Produce a fragment for a post, its summary or the host's conclusion."""
-    return _blocks(text.replace("\r\n", "\n").replace("\r", "\n").split("\n"), 0)
+    return _blocks(text.replace("\r\n", "\n").replace("\r", "\n").split("\n"), 0, artifacts_dir)

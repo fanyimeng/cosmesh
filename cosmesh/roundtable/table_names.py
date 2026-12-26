@@ -40,7 +40,7 @@ def _registry(root):
 
 
 def _rows(root):
-    from .room import _read, _directory, phase
+    from .room import _read, _directory, _has_minutes, phase
     rows, archived = {}, {}
     for path in root.iterdir():
         if not ID.fullmatch(path.name):
@@ -52,9 +52,10 @@ def _rows(root):
         if header["id"] != path.name:
             raise ValueError("圆桌目录与编号不符。")
         rid = header["id"]
+        finalized = _has_minutes(path)
         rows[rid] = dict(id=rid, name=header.get("name",rid), topic=header["topic"],
                          host=header["host"], end_at=header["end_at"],
-                         phase=phase(header), finalized=(path/"minutes.json").is_file(),
+                         phase="closed" if finalized else phase(header), finalized=finalized,
                          archived=False)
         old = header.get("replaces")
         if old:

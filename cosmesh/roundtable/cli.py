@@ -18,7 +18,9 @@ RULES = """主持人用开场白说明讨论的初衷和想解决的问题，为
 已有研究和数据须引用可核查的文献或原始记录，在论点旁给作者、年份及 DOI、ADS 或原文链接。原创构想说明依据和验证方式。
 直说发现、疑点和建议。只保留影响判断的限定条件，省去客套和防御性声明。没有新信息时可以静默。
 发言、概述和结论支持 Markdown 与 LaTeX 公式（行内 $...$，独立成行 $$...$$）。主持人逐条概述时直接陈述要点，句首不必重复发言席位名。
-到第一个时间点由发起席主持收敛，截止前给出建议和分歧。到第二个时间点停止发言，由原主持人逐条整理纪要。
+小图放在本桌 artifacts/ 下，用 ![图注](artifacts/席位/图.png) 引用。只用普通 PNG、JPEG 或 WebP 文件，每张不超过 2 MiB。
+到第一个时间点由发起席主持收敛，梳理建议和分歧。到第二个时间点停止发言，由原主持人逐条整理纪要。
+仅在收敛阶段，原主持人明确询问、其余各席均明确确认没有新意见后，才可用 finish --early 提前定稿。沉默和已读都不算确认。
 圆桌只读来源 Thread。议事期间只在本桌记录发言和纪要。"""
 
 
@@ -53,7 +55,7 @@ def labeled(root, data):
 
 
 def next_poll(data, now):
-    if now >= data["end_at"]:
+    if room.phase(data, now) == "closed":
         return 0
     # Keep one clock across retries and independently joining sessions.
     start, step = data["created_at"], data["interval"]
@@ -148,7 +150,7 @@ def export(root, rid, seat):
     folder = root / rid
     with portable.exclusive(folder / ".render.lock"):
         data = labeled(root, room.snapshot(root, rid))
-        html = render_html(data)
+        html = render_html(data, artifacts_dir=folder / "artifacts")
         replace(folder / "ROUNDTABLE.md", markdown(data))
         replace(folder / "index.html", html)
         return dict(posts=len(data["posts"]), summaries=len(data["summaries"]),
@@ -192,7 +194,10 @@ def add_commands(commands):
             cmd.add_argument("--through", type=int, required=True)
             cmd.add_argument("--phase", required=True, choices=["discussion","convergence","closed"])
         if action == "finish":
+            cmd.allow_abbrev = False  # Require the full opt-in flag for an early close.
             cmd.add_argument("--file", required=True)
+            cmd.add_argument("--early", action="store_true",
+                             help="仅收敛阶段，原主持人询问并确认全员没有新意见后提前定稿")
 
 
 def run(args):
@@ -252,5 +257,6 @@ def run(args):
             minutes = minutes.get("data")
         if not isinstance(minutes, dict) or set(minutes) != {"summaries", "conclusion"}:
             raise ValueError("请按 template 给出的格式填写每条概述与结论。")
-        room.finalize(root, rid, args.seat, minutes["summaries"], minutes["conclusion"])
+        room.finalize(root, rid, args.seat, minutes["summaries"], minutes["conclusion"],
+                      allow_early=args.early)
     return export(root, rid, args.seat)

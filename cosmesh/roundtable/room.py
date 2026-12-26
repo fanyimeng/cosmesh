@@ -98,6 +98,17 @@ def _load(folder, reader=None):
         raise ValueError("圆桌记录缺少必要字段或格式有误，请核对圆桌文件。") from exc
 
 
+def _has_minutes(folder):
+    """Published minutes close the table even before its scheduled deadline."""
+    try:
+        info = (folder / "minutes.json").lstat()
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("圆桌记录需为普通文件。")
+    return True
+
+
 def _load_records(folder, reader=None):
     data = _read(folder / "table.json")
     if data["id"] != folder.name:
@@ -126,13 +137,8 @@ def _load_records(folder, reader=None):
     data.update(seats=seats, posts=posts, summaries={}, conclusion="")
     if reader is not None:
         data["through"] = len(records)
-        try:
-            info = (folder / "minutes.json").lstat()
-        except FileNotFoundError:
-            return data
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError("圆桌记录需为普通文件。")
-        data["conclusion"] = True
+        if _has_minutes(folder):
+            data["conclusion"] = True
         return data
     try:
         minutes = _read(folder / "minutes.json")
@@ -269,13 +275,23 @@ def mark(root, rid, seat, through, phase):
         return updated
 
 
-def finalize(root, rid, seat, summaries, conclusion):
+def finalize(root, rid, seat, summaries, conclusion, allow_early=False):
     with _locked(root, rid) as folder:
         data = _load(folder)
         if seat != data["host"]:
             raise ValueError("只有主持人可以定稿。")
-        if phase(data) != "closed":
-            raise ValueError("圆桌截止后才能定稿。")
+        if type(allow_early) is not bool:
+            raise ValueError("提前定稿需明确指定 --early。")
+        # A retry may follow a successful commit whose export was interrupted.
+        # Apply the timing rule only to a new draft, under the same lock as post().
+        if not data["conclusion"]:
+            stage = phase(data)
+            if allow_early and stage != "convergence":
+                if stage == "closed":
+                    raise ValueError("圆桌已截止，请使用普通 finish 定稿，去掉 --early。")
+                raise ValueError("自由讨论阶段不能提前定稿，须等到收敛阶段。")
+            if not allow_early and stage != "closed":
+                raise ValueError("普通定稿须等到圆桌截止。收敛阶段经全员明确确认后可用 --early。")
         if not isinstance(summaries, dict) or set(summaries) != {str(p["seq"]) for p in data["posts"]}:
             raise ValueError("请按发言序号逐条提供纪要，不能漏项或多项。")
         for summary in summaries.values():

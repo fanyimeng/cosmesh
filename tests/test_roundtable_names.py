@@ -89,6 +89,61 @@ class Naming(unittest.TestCase):
         self.assertEqual(self.cli("status",rid)["name"],archive["name"])
         self.assertEqual(len(self.cli("list","--all")),2)
 
+    def test_early_minutes_release_name_and_keep_original_deadline(self):
+        old = self.create()
+        rid = old["id"]
+        header = self.root / rid / "table.json"
+        original = header.read_bytes()
+        room.join(self.root, rid, "DSH")
+        with patch("time.time", return_value=old["converge_at"]):
+            room.post(self.root, rid, "Codex", "各席还有补充吗？")
+            room.post(self.root, rid, "DSH", "已确认，没有补充。")
+            notes = {"1": "询问是否有补充", "2": "确认没有补充"}
+            with self.assertRaises(ValueError):
+                room.finalize(self.root, rid, "Codex", {"1": notes["1"]}, "结论", allow_early=True)
+            self.assertEqual(names.listing(self.root)[0]["phase"], "convergence")
+            completed = room.finalize(self.root, rid, "Codex", notes, "结论", allow_early=True)
+            self.assertEqual(room.phase(completed), "closed")
+            batch = rt.poll(self.root, rid, "Codex", block=True, timeout=1)
+            self.assertEqual(batch["event"], "closed")
+            self.assertEqual([p["seat"] for p in batch["posts"]], ["DSH"])
+            for early in (True, False):
+                self.assertEqual(room.finalize(self.root, rid, "Codex", notes, "结论",
+                                               allow_early=early), completed)
+            with self.assertRaises(ValueError):
+                room.finalize(self.root, rid, "Codex", notes, "另一个结论", allow_early=True)
+            with self.assertRaises(ValueError):
+                room.finalize(self.root, rid, "DSH", notes, "结论", allow_early=True)
+            with self.assertRaises(ValueError):
+                room.post(self.root, rid, "DSH", "迟到的补充")
+            with self.assertRaises(ValueError):
+                room.join(self.root, rid, "Other")
+        self.assertEqual(header.read_bytes(), original)
+        self.assertEqual(self.cli("list"), [])
+        row, = self.cli("list", "--all")
+        self.assertEqual((row["id"], row["phase"], row["finalized"]), (rid, "closed", True))
+        new = self.create()
+        self.assertEqual(new["name"], old["name"])
+        self.assertEqual(new["replaces"]["id"], rid)
+        self.assertEqual(names.resolve(self.root, old["name"]), new["id"])
+        self.assertEqual(names.resolve(self.root, new["replaces"]["name"]), rid)
+        with ZipFile(self.root / new["replaces"]["backup"]) as archive:
+            self.assertEqual(json.loads(archive.read(rid + "/minutes.json"))["summaries"], notes)
+
+    def test_first_finish_requires_the_correct_phase_even_at_deadline(self):
+        item = self.create()
+        rid = item["id"]
+        for when, early in ((item["converge_at"] - .01, True),
+                            (item["converge_at"], False),
+                            (item["end_at"], True)):
+            with self.subTest(when=when), patch("time.time", return_value=when):
+                with self.assertRaises(ValueError):
+                    room.finalize(self.root, rid, "Codex", {}, "结论", allow_early=early)
+                self.assertFalse((self.root / rid / "minutes.json").exists())
+        with patch("time.time", return_value=item["end_at"]):
+            done = room.finalize(self.root, rid, "Codex", {}, "结论")
+            self.assertEqual(done["conclusion"], "结论")
+
     def test_final_backup(self):
         rid = self.create()["id"]
         with patch("time.time", return_value=self.start+90):
